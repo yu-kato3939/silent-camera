@@ -5,11 +5,34 @@ const switchButton = document.getElementById('switch');
 const result = document.getElementById('result');
 const thumb = document.getElementById('thumb');
 const saveButton = document.getElementById('save');
+const zoomSlider = document.getElementById('zoom');
+const zoomLabel = document.getElementById('zoomLabel');
 
 let facingMode = 'environment'; // 'environment' = 背面, 'user' = 前面
 let stream = null;
 let starting = false;
 let photo = null; // 直前に撮った写真 (File)
+let zoom = 1;
+const MAX_ZOOM = 5;
+
+// プレビューの拡大。撮影で切り出す範囲(中央の 1/zoom)だけを残して引き伸ばす
+function updatePreview() {
+  const { clientWidth: width, clientHeight: height, videoWidth, videoHeight } = video;
+  const fit = Math.min(width / videoWidth, height / videoHeight) || 0;
+  const x = Math.max(0, (width - (videoWidth * fit) / zoom) / 2);
+  const y = Math.max(0, (height - (videoHeight * fit) / zoom) / 2);
+  video.style.clipPath = zoom > 1 && fit ? `inset(${y}px ${x}px)` : '';
+  // 前面カメラのプレビューは鏡のように左右反転する
+  const mirror = video.classList.contains('mirror') ? -1 : 1;
+  video.style.transform = `scale(${mirror * zoom}, ${zoom})`;
+}
+
+function setZoom(value) {
+  zoom = Math.min(MAX_ZOOM, Math.max(1, value));
+  zoomSlider.value = zoom;
+  zoomLabel.textContent = `${zoom.toFixed(1)}×`;
+  updatePreview();
+}
 
 function stopCamera() {
   stream?.getTracks().forEach((track) => track.stop());
@@ -35,8 +58,8 @@ async function startCamera() {
     });
     video.srcObject = stream;
     await video.play();
-    // 前面カメラのプレビューは鏡のように左右反転する
     video.classList.toggle('mirror', facingMode === 'user');
+    setZoom(1);
     message.textContent = '';
     shutter.disabled = false;
   } catch (error) {
@@ -54,9 +77,12 @@ async function startCamera() {
 function takePhoto() {
   if (!video.videoWidth) return;
   const canvas = document.createElement('canvas');
-  canvas.width = video.videoWidth;
-  canvas.height = video.videoHeight;
-  canvas.getContext('2d').drawImage(video, 0, 0); // 保存する画像は反転しない
+  canvas.width = Math.round(video.videoWidth / zoom);
+  canvas.height = Math.round(video.videoHeight / zoom);
+  const x = (video.videoWidth - canvas.width) / 2;
+  const y = (video.videoHeight - canvas.height) / 2;
+  // 拡大中は中央を切り出す。保存する画像は反転しない
+  canvas.getContext('2d').drawImage(video, x, y, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
 
   canvas.toBlob((blob) => {
     if (!blob) {
@@ -70,7 +96,7 @@ function takePhoto() {
     result.hidden = false;
   }, 'image/jpeg', 0.92);
 
-  video.animate([{ opacity: 0.3 }, { opacity: 1 }], 150);
+  video.parentElement.animate([{ opacity: 0.3 }, { opacity: 1 }], 150);
 }
 
 function download(file) {
@@ -98,6 +124,21 @@ async function savePhoto() {
   }
   download(photo);
 }
+
+zoomSlider.addEventListener('input', () => setZoom(Number(zoomSlider.value)));
+video.addEventListener('resize', updatePreview); // 端末を回すと映像の縦横が変わる
+window.addEventListener('resize', updatePreview);
+
+// 2本指で広げる・つまむ操作
+let pinch = null; // 操作を始めたときの指の間隔と倍率
+const distance = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+video.parentElement.addEventListener('touchstart', (event) => {
+  if (event.touches.length === 2) pinch = { distance: distance(event.touches), zoom };
+});
+video.parentElement.addEventListener('touchmove', (event) => {
+  if (pinch && event.touches.length === 2) setZoom((pinch.zoom * distance(event.touches)) / pinch.distance);
+});
+video.parentElement.addEventListener('touchend', () => { pinch = null; });
 
 shutter.addEventListener('click', takePhoto);
 saveButton.addEventListener('click', savePhoto);
